@@ -1,0 +1,128 @@
+version: "3.9"
+
+services:
+
+  # =========================
+  # POSTGRES
+  # =========================
+  lifeos-postgres:
+    image: postgres:16
+    container_name: lifeos-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - lifeos_pg:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks:
+      - lifeos
+
+  # =========================
+  # MEILISEARCH
+  # =========================
+  lifeos-meili:
+    image: getmeili/meilisearch:v1.11
+    container_name: lifeos-meili
+    environment:
+      MEILI_NO_ANALYTICS: "true"
+    volumes:
+      - lifeos_meili:/meili_data
+    restart: unless-stopped
+    networks:
+      - lifeos
+
+  # =========================
+  # N8N
+  # =========================
+  lifeos-n8n:
+    image: n8nio/n8n:latest
+    container_name: lifeos-n8n
+    ports:
+      - "5678:5678"
+    environment:
+      - N8N_SECURE_COOKIE=false
+      - N8N_DIAGNOSTICS_ENABLED=false
+    volumes:
+      - lifeos_n8n:/home/node/.n8n
+    restart: unless-stopped
+    networks:
+      - lifeos
+
+  # =========================
+  # COLLECTOR
+  # =========================
+  lifeos-collector:
+    build: ../collector
+    container_name: lifeos-collector
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@lifeos-postgres:5432/${POSTGRES_DB}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    depends_on:
+      lifeos-postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - lifeos
+
+  # =========================
+  # BACKUP SERVICE
+  # =========================
+  lifeos-backup:
+    build: ../backup
+    container_name: lifeos-backup
+    restart: unless-stopped
+    environment:
+      PORT: 8899
+      BACKUP_DIR: /backups
+      HOST_ROOT: /host
+      LIFEOS_ROOT: /host/mnt/storage/lifeos
+      ALLOWED_TARGET_PREFIXES: /host/mnt,/host/home,/host/var
+    volumes:
+      - /:/host:ro
+      - ${BACKUP_DIR}:/backups
+    networks:
+      - lifeos
+
+  # =========================
+  # DASHBOARD
+  # =========================
+  lifeos-dashboard:
+    build: ../dashboard
+    container_name: lifeos-dashboard
+    ports:
+      - "3410:3000"
+    environment:
+      NEXT_PUBLIC_SITE_NAME: ${NEXT_PUBLIC_SITE_NAME}
+      BACKUP_API_BASE_URL: http://lifeos-backup:8899
+      NEXT_PUBLIC_API_BASE_URL: http://lifeos-backup:8899
+    depends_on:
+      - lifeos-backup
+      - lifeos-collector
+    restart: unless-stopped
+    networks:
+      - lifeos
+
+
+# =========================
+# NETWORKS
+# =========================
+networks:
+  lifeos:
+    driver: bridge
+
+
+# =========================
+# VOLUMES
+# =========================
+volumes:
+  lifeos_pg:
+  lifeos_meili:
+  lifeos_n8n:
+
